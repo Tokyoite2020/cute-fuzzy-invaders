@@ -1,0 +1,490 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no"/>
+<title>Cute Fuzzy Invaders — v9.1 (Desktop + Auto Mobile)</title>
+<style>
+  :root { color-scheme: dark; }
+  html, body { margin:0; padding:0; height:100%; background:#0b1020; color:#fff; font-family: system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial; }
+  #wrap { display:flex; flex-direction:column; min-height:100%; }
+  header { display:flex; justify-content:space-between; align-items:center; padding:8px 12px; background:linear-gradient(180deg,#101938,#0b1020); border-bottom:1px solid #1a2456; position:sticky; top:0; z-index:3; }
+  header h1 { margin:0; font-size:16px; letter-spacing:.2px; }
+  #ui { display:flex; gap:8px; align-items:center; }
+  button { background:#1b2a6b; color:#fff; border:1px solid #2a3a8a; border-radius:10px; padding:8px 10px; cursor:pointer; }
+  button:active { transform: translateY(1px); }
+  select { background:#13225a; color:#fff; border:1px solid #2a3a8a; border-radius:10px; padding:6px 8px; }
+  #stage { position:relative; display:flex; justify-content:center; align-items:center; flex:1; }
+  canvas { background: radial-gradient(1400px 900px at 50% 35%, #111a3a, #0b1020), #0b1020; width:min(95vw, 960px); height:min(70vh, 640px); border:1px solid #1a2456; border-radius:14px; }
+  #hud { position:absolute; top:8px; left:50%; transform:translateX(-50%); display:flex; gap:16px; font-weight:700; pointer-events:none; z-index:2; }
+  #overlay { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; background:rgba(10,12,24,.6); z-index:2; }
+  #overlay.hidden { display:none; }
+  .card { background:#111735; border:1px solid #2a3a8a; border-radius:14px; padding:18px; max-width:min(92vw, 560px); text-align:center; }
+  .card h2 { margin:.2em 0 .2em; }
+  .pill { padding:.2em .6em; border:1px solid #2a3a8a; border-radius:999px; background:#13225a; font-weight:600; }
+  /* Touch controls (hidden on desktop) */
+  #controls { position:absolute; inset:auto 0 12px 0; display:none; justify-content:space-between; align-items:center; padding:0 12px; z-index:3; gap:12px; }
+  .btn { width:70px; height:70px; border-radius:14px; border:1px solid #2a3a8a; background:#13225a; color:#fff; font-size:28px; }
+  .btn:active { transform: translateY(1px); }
+  #fire { width:92px; height:92px; font-size:34px; border-radius:18px; }
+  @media (max-width: 380px) { .btn { width:60px; height:60px; font-size:24px; } #fire { width:80px; height:80px; font-size:30px; } }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <header>
+    <h1>🐤 Cute Fuzzy Invaders</h1>
+    <div id="ui">
+      <span id="sound" class="pill" title="Toggle sound" tabindex="-1">🔊</span>
+      <button id="pauseBtn" tabindex="-1">⏯️ Pause</button>
+      <button id="restartBtn" tabindex="-1">🔄 Restart</button>
+    </div>
+  </header>
+  <div id="stage">
+    <canvas id="cv" width="960" height="640" aria-label="Game canvas"></canvas>
+    <div id="hud">
+      <div>Score: <span id="score">0</span></div>
+      <div>Wave: <span id="wave">1</span></div>
+      <div>Lives: <span id="lives">3</span></div>
+      <div>Burst: <span id="burst">3/3</span></div>
+    </div>
+    <div id="overlay">
+      <div class="card">
+        <h2>Click/Press Any Key to Start</h2>
+        <p id="overlay-text">Move with ◀︎▶︎ / A–D. Tap 🪶/Space to shoot (3-shot burst → 1s cooldown). Donut/cake shields (candles sparkle, 1-hit). 3 lives with Continue.</p>
+        <div id="overlay-buttons" style="display:flex; gap:8px; justify-content:center; flex-wrap:wrap;">
+          <button id="playBtn" tabindex="-1">▶️ Play</button>
+          <button id="howBtn" tabindex="-1">❓ How to play</button>
+          <button id="creditsBtn" tabindex="-1">✨ Credits</button>
+        </div>
+      </div>
+    </div>
+    <div id="controls" aria-label="Touch controls">
+      <div style="display:flex; gap:8px;">
+        <button id="left"  class="btn" aria-label="Move left">◀︎</button>
+        <button id="right" class="btn" aria-label="Move right">▶︎</button>
+      </div>
+      <button id="fire" class="btn" aria-label="Fire">🪶</button>
+    </div>
+  </div>
+</div>
+
+<script>
+document.addEventListener('DOMContentLoaded', () => {
+  // --- Basic refs
+  const cv = document.getElementById('cv');
+  const ctx = cv.getContext('2d');
+  const scoreEl = document.getElementById('score');
+  const waveEl = document.getElementById('wave');
+  const livesEl = document.getElementById('lives');
+  const burstEl = document.getElementById('burst');
+  const overlay = document.getElementById('overlay');
+  const overlayText = document.getElementById('overlay-text');
+  const overlayButtons = document.getElementById('overlay-buttons');
+  const pauseBtn = document.getElementById('pauseBtn');
+  const restartBtn = document.getElementById('restartBtn');
+  const soundBtn = document.getElementById('sound');
+  const controls = document.getElementById('controls');
+  const leftBtn = document.getElementById('left');
+  const rightBtn = document.getElementById('right');
+  const fireBtn = document.getElementById('fire');
+
+  // Auto-show touch controls
+  const isTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+  if (isTouch) { controls.style.display = 'flex'; }
+
+  // Error guard → show restart
+  window.addEventListener('error', () => {
+    showOverlay("😬 Oops—something broke", "Tap Restart to reload the game.", "<button id='restartOnly'>🔄 Restart</button>");
+    const rb = document.getElementById('restartOnly'); rb.onclick = (e)=>{ e.stopPropagation(); location.reload(); };
+  });
+
+  // Audio
+  const audioCtx = (typeof AudioContext !== 'undefined') ? new AudioContext() : null;
+  let soundOn = true;
+  function tone(freq=440, dur=0.08, type='sine', vol=0.05) {
+    if (!audioCtx || !soundOn) return;
+    const o = audioCtx.createOscillator(); const g = audioCtx.createGain();
+    o.type = type; o.frequency.value = freq; g.gain.value = vol; o.connect(g); g.connect(audioCtx.destination);
+    o.start(); setTimeout(() => { o.stop(); }, dur*1000);
+  }
+  function laughChord(){ tone(660,.05,'square',.06); setTimeout(()=>tone(880,.05,'square',.05),60); setTimeout(()=>tone(990,.05,'square',.04),120); }
+  function tickleSound(){ tone(1040,.06,'triangle',.05); }
+  function candyPop(){ tone(200,.08,'sawtooth',.05); }
+  function loseSound(){ tone(120,.25,'sine',.09); setTimeout(()=>tone(90,.35,'sine',.09),200); }
+  soundBtn.addEventListener('click', () => { soundOn = !soundOn; try{ if (audioCtx && audioCtx.state === "suspended") audioCtx.resume(); }catch{} soundBtn.textContent = soundOn?"🔊":"🔈"; });
+
+  // Difficulty (Normal)
+  const DIFF = { playerSpeed: 420, fireCooldown: 0.18, candyRate: 0.35, candyCap: 6, candyVyBase: 120, invaderSpeedMul: 1.0 };
+
+  // State
+  const Keys = { left:false, right:false, fire:false };
+  let invaders = [], tickles = [], candies = [], puffs = [], bunkers = [], sparks = [];
+  let lastTime = performance.now(), loopStarted = false;
+  let wave = 1, score = 0, lives = 3, fireCooldown = 0;
+  let shotsInBurst = 0, burstCooldown = 0;
+  let timeSec = 0;
+  let state = "menu"; // menu | playing | losing
+  let losingTimer = 0, overlayShown = false;
+  const rng=(a,b)=>Math.random()*(b-a)+a, clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+
+  const W = cv.width, H = cv.height;
+  const BG = "#0b1020";
+  const player = { x: W/2, y: H-40, w: 46, h: 26, vx:0, speed: DIFF.playerSpeed, fat:false, fatScale:1, alive:true, blink:0 };
+
+  // Shapes
+  function rr(x,y,w,h,r){ ctx.beginPath(); ctx.moveTo(x+r,y); ctx.arcTo(x+w,y,x+w,y+h,r); ctx.arcTo(x+w,y+h,x,y+h,r); ctx.arcTo(x,y+h,x,y,r); ctx.arcTo(x,y,x+w,y,r); ctx.closePath(); }
+  function tri(x1,y1,x2,y2,x3,y3){ ctx.beginPath(); ctx.moveTo(x1,y1); ctx.lineTo(x2,y2); ctx.lineTo(x3,y3); ctx.closePath(); ctx.fill(); }
+  function circ(x,y,r){ ctx.beginPath(); ctx.arc(x,y,r,0,Math.PI*2); ctx.fill(); }
+
+  // Player (baby bird + wider nest; NO saucer)
+  function drawPlayer(){
+    const s = player.fat ? player.fatScale : 1;
+    const bob = Math.sin(timeSec*3)*1.5;
+    ctx.save(); ctx.translate(player.x, player.y + bob); ctx.scale(s,s);
+    // Nest
+    ctx.fillStyle = "#8b5a2b"; for (let i=0;i<6;i++){ ctx.save(); ctx.translate(0,6+i*1.2); ctx.rotate((i-3)*0.08); rr(-23,-4,46,8,4); ctx.fill(); ctx.restore(); }
+    ctx.fillStyle = "#a06b34"; rr(-28,2,56,10,6); ctx.fill();
+    // Bird
+    ctx.save(); ctx.translate(0,-6);
+    ctx.fillStyle="#ffe29a"; circ(0,0,12); ctx.fillStyle="#fff3c7"; circ(0,2,8);
+    ctx.fillStyle="#ffd27f"; ctx.beginPath(); ctx.ellipse(-10,0,6,9,-0.4,0,0,Math.PI*2); ctx.fill(); ctx.beginPath(); ctx.ellipse(10,0,6,9,0.4,0,Math.PI*2); ctx.fill();
+    player.blink -= 1/60; if (player.blink<=-3) player.blink = rng(2,5);
+    const open = player.blink>0?1:0.2;
+    ctx.fillStyle="#0a1336"; ctx.beginPath(); ctx.ellipse(-4,-2,1.8,1.8*open,0,0,Math.PI*2); ctx.fill(); ctx.beginPath(); ctx.ellipse(4,-2,1.8,1.8*open,0,0,Math.PI*2); ctx.fill();
+    ctx.fillStyle="#ffb347"; tri(-2,1,2,1,0,5);
+    ctx.restore();
+    ctx.restore();
+  }
+
+  // Cute invaders
+  const PALETTE=["#ffd6a5","#fdffb6","#caffbf","#9bf6ff","#bdb2ff","#ffc6ff","#ffadad"];
+  const KINDS=["grumpkin","bunbun","kitty","sprout","ghost","dragon"];
+  function makeInvader(x,y){ const kind=KINDS[Math.floor(Math.random()*KINDS.length)]; const color=PALETTE[Math.floor(Math.random()*PALETTE.length)]; return {x,y,w:36,h:32,vx:(40+wave*5)*DIFF.invaderSpeedMul,alive:true,tickled:false,flee:false,laughTimer:0,color,dropCooldown:rng(1.2,2.2),flash:0,kind}; }
+
+  function setupWave(cols=8, rows=3){
+    invaders=[]; tickles=[]; candies=[]; puffs=[]; sparks=[]; setupBunkers();
+    const padX=56, padY=64, startX=90, startY=80;
+    for (let r=0;r<rows;r++) for (let c=0;c<cols;c++){ const inv=makeInvader(startX+c*padX, startY+r*padY); inv.vx += r*3*DIFF.invaderSpeedMul; invaders.push(inv); }
+  }
+
+  // Bunkers (donuts + cakes w/ 1-hit candles)
+  function setupBunkers(){
+    bunkers=[]; const count=4, y=H-150;
+    for (let i=0;i<count;i++){ const cx=(W/(count+1))*(i+1);
+      for (let j=0;j<5;j++){ const dx=(j-2)*28, kind=(j%2===0)?'donut':'cake';
+        bunkers.push({kind,x:cx+dx,y,r:14,hits:0,alive:true,candle:(kind==='cake'?{alive:true}:null)});
+      }
+    }
+  }
+  function drawBunkers(){
+    bunkers.forEach(seg=>{
+      if(!seg.alive) return;
+      ctx.save(); ctx.translate(seg.x,seg.y);
+      if(seg.kind==='donut'){
+        ctx.fillStyle='#f7c8a8'; circ(0,0,seg.r);
+        ctx.fillStyle='#ff9bd3'; circ(0,0,seg.r*.75);
+        ctx.fillStyle=BG; circ(0,0,seg.r*.45);
+        if(seg.hits>=1){ ctx.fillStyle=BG; circ(-seg.r*.6,-2,6); }
+        if(seg.hits>=2){ ctx.fillStyle=BG; circ(seg.r*.1,-seg.r*.7,6); }
+        if(seg.hits>=3){ ctx.fillStyle=BG; circ(seg.r*.5,seg.r*.3,seg.r*1.2); }
+      } else {
+        ctx.fillStyle='#ffe6b3';
+        ctx.beginPath(); ctx.moveTo(-seg.r, seg.r*.8); ctx.lineTo(seg.r, seg.r*.8); ctx.lineTo(seg.r*.6, -seg.r*.8); ctx.lineTo(-seg.r*.6, -seg.r*.8); ctx.closePath(); ctx.fill();
+        ctx.fillStyle='#ff9bd3'; ctx.fillRect(-seg.r*.6, -2, seg.r*1.2, 6);
+        if(seg.hits>=1){ ctx.fillStyle=BG; circ(-seg.r*.2,-seg.r*.2,7); }
+        if(seg.hits>=2){ ctx.fillStyle=BG; circ(seg.r*.4,4,7); }
+        if(seg.hits>=3){ ctx.fillStyle=BG; circ(0,0,seg.r*1.3); }
+        if(seg.candle && seg.candle.alive){
+          const flick = 1 + Math.sin(timeSec*12 + seg.x*0.1)*0.15;
+          ctx.save(); ctx.translate(0, -seg.r*0.95);
+          ctx.fillStyle='#ffd1dc'; rr(-2,-8,4,8,1.5); ctx.fill();
+          ctx.fillStyle='#fffa96'; ctx.beginPath(); ctx.ellipse(0,-10,2*flick,3.5*flick,0,0,Math.PI*2); ctx.fill();
+          ctx.restore();
+        }
+      }
+      ctx.restore();
+    });
+  }
+  function hitCandle(seg,px,py,pr){
+    if(!seg.candle||!seg.candle.alive) return false;
+    const cx=seg.x, cy=seg.y - seg.r*.95 - 10, r=6;
+    const dx=px-cx, dy=py-cy;
+    if(dx*dx+dy*dy<=Math.pow(r+pr,2)){
+      seg.candle.alive=false;
+      for(let i=0;i<8;i++){ sparks.push({x:cx,y:cy,vx:rng(-60,60),vy:rng(-100,-20),life:.5,age:0}); }
+      return true;
+    }
+    return false;
+  }
+  function hitProjectileBunker(px,py,pr){
+    for(const seg of bunkers){
+      if(!seg.alive) continue;
+      if(seg.kind==='cake' && hitCandle(seg,px,py,pr)) return true;
+      const dx=px-seg.x, dy=py-seg.y, rr=seg.r;
+      if(dx*dx+dy*dy<=Math.pow(rr+pr,2)){
+        seg.hits++; if(seg.hits>=3) seg.alive=false;
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // Faces + Invaders drawing
+  function faceGrumpy(){ ctx.fillStyle="#111a2f"; circ(-7,-4,2.3); circ(7,-4,2.3); ctx.strokeStyle="#0a1336"; ctx.lineWidth=2; ctx.beginPath(); ctx.moveTo(-11,-9); ctx.lineTo(-3,-6); ctx.moveTo(3,-6); ctx.lineTo(11,-9); ctx.stroke(); ctx.beginPath(); ctx.arc(0,5,7,0,Math.PI,true); ctx.stroke(); }
+  function faceSleepy(){ ctx.strokeStyle="#0a1336"; ctx.lineWidth=2; ctx.beginPath(); ctx.moveTo(-10,-3); ctx.quadraticCurveTo(-7,-6,-4,-3); ctx.stroke(); ctx.beginPath(); ctx.moveTo(10,-3); ctx.quadraticCurveTo(7,-6,4,-3); ctx.stroke(); ctx.beginPath(); ctx.arc(0,6,6,0,Math.PI,true); ctx.stroke(); }
+  function faceGiggly(){ ctx.strokeStyle="#0a1336"; ctx.lineWidth=2; ctx.beginPath(); ctx.arc(-7,-2,3,Math.PI,0); ctx.stroke(); ctx.beginPath(); ctx.arc(7,-2,3,Math.PI,0); ctx.stroke(); ctx.fillStyle="#fe6"; ctx.beginPath(); ctx.arc(0,6,6,0,Math.PI,true); ctx.fill(); }
+
+  function drawGrumpkin(i){ ctx.save(); ctx.translate(i.x,i.y); ctx.fillStyle=i.color; circ(0,0,18); faceGrumpy(); ctx.restore(); }
+  function drawBunbun(i){ ctx.save(); ctx.translate(i.x,i.y); ctx.fillStyle=i.color; ctx.beginPath(); ctx.ellipse(-8,-16,6,10,0,0,Math.PI*2); ctx.fill(); ctx.beginPath(); ctx.ellipse(8,-16,6,10,0,0,Math.PI*2); ctx.fill(); circ(0,0,16); ctx.fillStyle='rgba(255,200,200,.8)'; circ(-8,3,3); circ(8,3,3); faceGrumpy(); ctx.restore(); }
+  function drawKitty(i){ ctx.save(); ctx.translate(i.x,i.y); ctx.fillStyle=i.color; tri(-14,-4,-4,-16,6,-4); tri(14,-4,4,-16,-6,-4); circ(0,0,17); ctx.strokeStyle='#0a1336'; ctx.lineWidth=1.5; ctx.beginPath(); ctx.moveTo(-12,-1); ctx.lineTo(-20,-1); ctx.moveTo(-12,2); ctx.lineTo(-20,2); ctx.moveTo(12,-1); ctx.lineTo(20,-1); ctx.moveTo(12,2); ctx.lineTo(20,2); ctx.stroke(); faceGrumpy(); ctx.restore(); }
+  function drawSprout(i){ ctx.save(); ctx.translate(i.x,i.y); ctx.fillStyle='#9be15d'; ctx.beginPath(); ctx.ellipse(0,-18,6,10,0,0,Math.PI*2); ctx.fill(); ctx.fillStyle=i.color; circ(0,0,18); faceGrumpy(); ctx.restore(); }
+  function drawGhost(i){ ctx.save(); ctx.translate(i.x,i.y); ctx.fillStyle='#e8f2ff'; ctx.beginPath(); ctx.moveTo(-16,-6); ctx.quadraticCurveTo(-12,-22,0,-22); ctx.quadraticCurveTo(12,-22,16,-6); ctx.quadraticCurveTo(10,2,4,8); ctx.quadraticCurveTo(0,4,-4,8); ctx.quadraticCurveTo(-10,2,-16,-6); ctx.closePath(); ctx.fill(); faceSleepy(); ctx.restore(); }
+  function drawDragon(i){ ctx.save(); ctx.translate(i.x,i.y); ctx.fillStyle=i.color; circ(0,0,18); ctx.fillStyle='#8fd3ff'; tri(-10,-2,-22,2,-10,8); tri(10,-2,22,2,10,8); ctx.fillStyle='#ffe29a'; tri(-8,-6,-4,-16,0,-6); tri(8,-6,4,-16,0,-6); ctx.fillStyle='#fff0cc'; ctx.beginPath(); ctx.ellipse(0,6,9,7,0,0,Math.PI*2); ctx.fill(); faceGrumpy(); ctx.restore(); }
+
+  function drawHappy(i){
+    ctx.save(); ctx.translate(i.x,i.y);
+    if(i.kind==='grumpkin'){ ctx.fillStyle=i.color; circ(0,0,18); }
+    else if(i.kind==='bunbun'){ ctx.fillStyle=i.color; ctx.beginPath(); ctx.ellipse(-8,-16,6,10,0,0,Math.PI*2); ctx.fill(); ctx.beginPath(); ctx.ellipse(8,-16,6,10,0,0,Math.PI*2); ctx.fill(); circ(0,0,16); }
+    else if(i.kind==='kitty'){ ctx.fillStyle=i.color; tri(-14,-4,-4,-16,6,-4); tri(14,-4,4,-16,-6,-4); circ(0,0,17); }
+    else if(i.kind==='sprout'){ ctx.fillStyle='#9be15d'; ctx.beginPath(); ctx.ellipse(0,-18,6,10,0,0,Math.PI*2); ctx.fill(); ctx.fillStyle=i.color; circ(0,0,18); }
+    else if(i.kind==='ghost'){ ctx.fillStyle='#e8f2ff'; ctx.beginPath(); ctx.moveTo(-16,-6); ctx.quadraticCurveTo(-12,-22,0,-22); ctx.quadraticCurveTo(12,-22,16,-6); ctx.quadraticCurveTo(10,2,4,8); ctx.quadraticCurveTo(0,4,-4,8); ctx.quadraticCurveTo(-10,2,-16,-6); ctx.closePath(); ctx.fill(); }
+    else { ctx.fillStyle=i.color; circ(0,0,18); ctx.fillStyle='#8fd3ff'; tri(-10,-2,-22,2,-10,8); tri(10,-2,22,2,10,8); ctx.fillStyle='#ffe29a'; tri(-8,-6,-4,-16,0,-6); tri(8,-6,4,-16,0,-6); ctx.fillStyle='#fff0cc'; ctx.beginPath(); ctx.ellipse(0,6,9,7,0,0,Math.PI*2); ctx.fill(); }
+    faceGiggly();
+    if(i.laughTimer>0){ ctx.globalAlpha=Math.min(1,i.laughTimer/0.5); ctx.font='14px system-ui, sans-serif'; ctx.fillStyle='#fff'; ctx.textAlign='center'; ctx.fillText('hehe! 😂', 0, -26); ctx.globalAlpha=1; }
+    ctx.restore();
+  }
+  function drawInvader(i){ if(!i.tickled){ if(i.kind==='grumpkin')drawGrumpkin(i); else if(i.kind==='bunbun')drawBunbun(i); else if(i.kind==='kitty')drawKitty(i); else if(i.kind==='sprout')drawSprout(i); else if(i.kind==='ghost')drawGhost(i); else drawDragon(i); } else { drawHappy(i); } }
+
+  // HUD
+  function updateHUD(){ scoreEl.textContent=score; waveEl.textContent=wave; livesEl.textContent=lives; }
+  function updateBurstHUD(){ const rem=Math.max(0,3-shotsInBurst); if (burstCooldown>0) burstEl.textContent=`cooling… ${burstCooldown.toFixed(1)}s`; else burstEl.textContent=`${rem}/3`; }
+
+  // Feathers
+  function makeFeather(x,y){ return { x,y, vy:-460, life:2, ang:rng(-0.2,0.2), spin:rng(-1,1)*0.8 }; }
+  function drawFeather(b){
+    ctx.save(); ctx.translate(b.x,b.y); ctx.rotate(b.ang + (performance.now()/1000)*b.spin*0.2);
+    ctx.fillStyle="#fff7d6"; ctx.beginPath(); ctx.ellipse(0,0,4,9,0,0,Math.PI*2); ctx.fill();
+    ctx.fillStyle="#ffe9a9"; ctx.beginPath(); ctx.ellipse(0,2,3,7,0,0,Math.PI*2); ctx.fill();
+    ctx.fillStyle="#e5c27a"; rr(-0.8,-6,1.6,12,0.8); ctx.fill();
+    ctx.restore();
+  }
+
+  // Shooting
+  function shoot(){
+    if (state!=="playing" || !player.alive || player.fat) return;
+    if (burstCooldown>0) return;
+    if (shotsInBurst>=3){ burstCooldown=1.0; shotsInBurst=3; updateBurstHUD(); return; }
+    if (fireCooldown>0) return;
+    tickles.push(makeFeather(player.x, player.y-22)); tickleSound(); fireCooldown=0.18;
+    shotsInBurst++; if (shotsInBurst>=3) burstCooldown=1.0; updateBurstHUD();
+  }
+
+  // Candies
+  function dropCandy(inv){
+    const cap = DIFF.candyCap + Math.floor(wave/2);
+    if (candies.length >= cap) return;
+    candies.push({ x:inv.x, y:inv.y+12, vy:Math.max(90, DIFF.candyVyBase + wave*4), r:8.5, spin:Math.random()*Math.PI*2, rot:(Math.random()>.5?1:-1)*(0.015+Math.random()*0.015) });
+    candyPop();
+  }
+
+  // Overlay helpers
+  function showOverlay(title, text, buttonsHtml){
+    overlay.querySelector('h2').textContent = title;
+    overlayText.textContent = text;
+    overlayButtons.innerHTML = buttonsHtml;
+    overlay.classList.remove('hidden');
+    bindOverlayButtons();
+  }
+  function hideOverlay(){ overlay.classList.add('hidden'); }
+  function bindOverlayButtons(){
+    const pb = document.getElementById('playBtn');
+    const hb = document.getElementById('howBtn');
+    const cb = document.getElementById('creditsBtn');
+    const rb = document.getElementById('restartBtn2');
+    const cont = document.getElementById('continueBtn');
+    if (pb) pb.onclick = (e)=>{ e.stopPropagation(); startGame(); };
+    if (hb) hb.onclick = (e)=>{ e.stopPropagation(); showOverlay("How to play","Move with ◀︎▶︎ / A–D (or touch controls). Shoot feathers (Space/🪶). 3 shots → 1s cooldown. Donut/cake shields; cake candles break in 1 hit and sparkle; cake pieces break after 3 hits. You have 3 lives with Continue.","<button id='playBtn'>▶️ Play</button>"); };
+    if (cb) cb.onclick = (e)=>{ e.stopPropagation(); showOverlay("Credits","Design & code: You + ChatGPT.","<button id='playBtn'>▶️ Play</button>"); };
+    if (rb) rb.onclick = (e)=>{ e.stopPropagation(); resetGame(); startGame(); };
+    if (cont) cont.onclick = (e)=>{ e.stopPropagation(); hideOverlay(); state='playing'; };
+  }
+
+  function resetGame(){
+    wave=1; score=0; lives=3; player.alive=true; player.fat=false; player.fatScale=1; player.x=W/2;
+    shotsInBurst=0; burstCooldown=0; fireCooldown=0;
+    setupWave(8,3); updateHUD(); updateBurstHUD();
+    state="menu"; overlayShown=false; losingTimer=0;
+    showOverlay("Click/Press Any Key to Start","Move with ◀︎▶︎ / A–D. Tap 🪶/Space to shoot. 3-shot burst → 1s cooldown. Donut/cake shields (candles sparkle). 3 lives with Continue.","<button id='playBtn'>▶️ Play</button><button id='howBtn'>❓ How to play</button><button id='creditsBtn'>✨ Credits</button>");
+  }
+
+  function startGame(){
+    try{ if (audioCtx && audioCtx.state === "suspended") audioCtx.resume(); }catch{}
+    hideOverlay(); state="playing";
+    if (!loopStarted){ loopStarted=true; lastTime=performance.now(); requestAnimationFrame(frame); }
+  }
+  function togglePause(){
+    if (state!=="playing") return;
+    state="menu";
+    showOverlay("Paused","Press ▶️ Play to resume.","<button id='playBtn'>▶️ Play</button><button id='restartBtn2'>🔄 Restart</button>");
+  }
+
+  // Input: keyboard
+  window.addEventListener('keydown', (e)=>{
+    if (["ArrowLeft","ArrowRight","Space","Enter"].includes(e.code)) e.preventDefault();
+    if (state==="menu"){ startGame(); return; }
+    if (e.code==="ArrowLeft"||e.code==="KeyA") Keys.left=true;
+    if (e.code==="ArrowRight"||e.code==="KeyD") Keys.right=true;
+    if (e.code==="Space"||e.code==="Enter"){ Keys.fire=true; shoot(); }
+    if (e.code==="KeyP") togglePause();
+    if (e.code==="KeyR"){ resetGame(); startGame(); }
+  }, {passive:false});
+  window.addEventListener('keyup', (e)=>{
+    if (["ArrowLeft","ArrowRight","Space","Enter"].includes(e.code)) e.preventDefault();
+    if (e.code==="ArrowLeft"||e.code==="KeyA") Keys.left=false;
+    if (e.code==="ArrowRight"||e.code==="KeyD") Keys.right=false;
+    if (e.code==="Space"||e.code==="Enter") Keys.fire=false;
+  }, {passive:false});
+  overlay.addEventListener('click', ()=>{ if (state==="menu") startGame(); });
+  pauseBtn.addEventListener('click', (e)=>{ e.stopPropagation(); togglePause(); });
+  restartBtn.addEventListener('click', (e)=>{ e.stopPropagation(); resetGame(); startGame(); });
+
+  // Touch buttons (if visible)
+  function bindHold(btn, onDown, onUp){
+    if (!btn) return;
+    const down = (e)=>{ e.preventDefault(); onDown(); };
+    const up = (e)=>{ e.preventDefault(); onUp(); };
+    ["touchstart","pointerdown","mousedown"].forEach(ev=> btn.addEventListener(ev, down, {passive:false}));
+    ["touchend","touchcancel","pointerup","pointercancel","mouseup","mouseleave"].forEach(ev=> btn.addEventListener(ev, up, {passive:false}));
+  }
+  bindHold(leftBtn, ()=>{ Keys.left=true; }, ()=>{ Keys.left=false; });
+  bindHold(rightBtn, ()=>{ Keys.right=true; }, ()=>{ Keys.right=false; });
+  bindHold(fireBtn, ()=>{ Keys.fire=true; shoot(); }, ()=>{ Keys.fire=false; });
+
+  // Collisions
+  function hitRectCircle(rx,ry,rw,rh,cx,cy,cr){
+    cr *= 0.9; const tx = Math.max(rx, Math.min(cx, rx+rw)); const ty = Math.max(ry, Math.min(cy, ry+rh));
+    const dx = cx - tx, dy = cy - ty; return dx*dx + dy*dy <= cr*cr;
+  }
+
+  function frame(t){
+    if (!loopStarted) return;
+    const dt = Math.min(0.033, (t - lastTime)/1000); lastTime = t; timeSec += dt;
+    update(dt, timeSec); draw(); requestAnimationFrame(frame);
+  }
+
+  function update(dt, time){
+    if (state==="playing"){
+      // Player
+      if (player.alive && !player.fat){
+        player.vx = (Keys.left?-1:0) + (Keys.right?1:0);
+        player.x += player.vx * player.speed * dt;
+        player.x = clamp(player.x, 28, W-28);
+      }
+      if (Keys.fire) shoot();
+      if (fireCooldown>0) fireCooldown -= dt;
+      if (burstCooldown>0){ burstCooldown -= dt; if (burstCooldown<=0){ burstCooldown=0; shotsInBurst=0; } updateBurstHUD(); }
+
+      // Invaders
+      let edgeLeft=false, edgeRight=false;
+      invaders.forEach(inv=>{
+        if (!inv.alive) return;
+        if (!inv.tickled){
+          inv.x += inv.vx * dt;
+          if (inv.x <= 28) edgeLeft = true;
+          if (inv.x >= W-28) edgeRight = true;
+          inv.dropCooldown -= dt;
+          if (inv.dropCooldown <= 0 && Math.random() < DIFF.candyRate){ dropCandy(inv); inv.dropCooldown = rng(1.2,2.4); }
+        } else if (inv.flee){
+          inv.y -= 200*dt; inv.x += Math.sin(time*3 + inv.y*0.03)*90*dt; inv.laughTimer -= dt; if (inv.y < -60) inv.alive=false;
+        }
+        if (inv.flash>0) inv.flash -= dt;
+      });
+      if (edgeLeft || edgeRight){ invaders.forEach(inv=>{ inv.vx = -inv.vx; inv.y += 24; inv.x = clamp(inv.x, 28, W-28); }); }
+
+      // Feathers
+      tickles.forEach(b=>{ b.y += b.vy*dt; b.life -= dt; });
+      tickles = tickles.filter(b=>{
+        if (hitProjectileBunker(b.x,b.y,4)) return false;
+        for (const inv of invaders){
+          if (inv.alive && !inv.tickled && hitRectCircle(inv.x-16,inv.y-16,32,32,b.x,b.y,4)){
+            inv.tickled=true; inv.flee=true; inv.laughTimer=.9; inv.flash=.12; score+=10; updateHUD(); laughChord(); b.life=0;
+            puffs.push({x:inv.x,y:inv.y,life:.45,age:0,color:inv.color}); return false;
+          }
+        }
+        return b.life>0 && b.y>-30;
+      });
+
+      // Candies
+      candies.forEach(c=>{ c.y += c.vy*dt; c.spin = (c.spin||0) + (c.rot||0); });
+      candies = candies.filter(c=>{ if (hitProjectileBunker(c.x,c.y,c.r)) return false; return c.y < H+40; });
+
+      // Player hit
+      if (player.alive && !player.fat){
+        for (const c of candies){
+          if (hitRectCircle(player.x-player.w/2, player.y-player.h/2, player.w, player.h, c.x, c.y, c.r)){
+            player.fat=true; player.fatScale=1; loseSound(); state='losing'; losingTimer=0; overlayShown=false; break;
+          }
+        }
+      }
+
+      // Particles
+      puffs.forEach(p=>p.age+=dt); puffs = puffs.filter(p=>p.age<p.life);
+      sparks.forEach(s=>{ s.age+=dt; s.x+=s.vx*dt; s.y+=s.vy*dt; s.vy+=220*dt; }); sparks = sparks.filter(s=>s.age<s.life);
+
+      // Wave clear
+      if (invaders.length>0 && invaders.every(e=>!e.alive || (e.tickled && !e.flee))) nextWave();
+    }
+    else if (state==="losing"){
+      losingTimer += dt;
+      const k = Math.min(1, losingTimer/0.9), ease = 1 - Math.pow(1-k,3);
+      player.fatScale = 1 + 1.6 * ease;
+      if (losingTimer >= 0.9 && !overlayShown){
+        overlayShown = true; lives -= 1; updateHUD();
+        if (lives > 0){
+          showOverlay("🍬 Oof!","You were candied. Lives left: "+lives+". Continue?","<button id='continueBtn'>▶️ Continue</button><button id='restartBtn2'>🔄 Restart</button>");
+          candies=[]; tickles=[]; player.fat=false; player.fatScale=1;
+          state="menu";
+        } else {
+          showOverlay("👾 Game Over","Out of lives!","<button id='restartBtn2'>🔄 Restart</button>");
+          state="menu";
+        }
+      }
+    }
+  }
+
+  function nextWave(){ wave++; updateHUD(); setupWave(8 + Math.floor(wave/2), 3 + (wave%3===0?1:0)); }
+
+  function draw(){
+    // Clear
+    ctx.clearRect(0,0,cv.width,cv.height);
+    // Starfield
+    ctx.globalAlpha=.6;
+    for (let i=0;i<80;i++){ const x=(i*123)%(cv.width); const y=(i*71 + Math.floor(performance.now()/50))%(cv.height); ctx.fillStyle = i%9===0 ? "#9cf" : "#7aa2ff"; ctx.fillRect(x,y,2,2); }
+    ctx.globalAlpha=1;
+    // Bunkers
+    drawBunkers();
+    // Invaders
+    invaders.forEach(inv=>{ if (inv.alive) drawInvader(inv); });
+    // Candies
+    ctx.font = "26px Apple Color Emoji, Segoe UI Emoji, Noto Color Emoji, system-ui, sans-serif"; ctx.textAlign="center"; ctx.textBaseline="middle";
+    candies.forEach(c=>{ ctx.save(); ctx.translate(c.x,c.y); ctx.rotate(c.spin||0); ctx.fillText("🍬",0,0); ctx.restore(); });
+    // Feathers
+    tickles.forEach(b=> drawFeather(b));
+    // Puffs
+    puffs.forEach(p=>{ const k=1-(p.age/p.life); ctx.globalAlpha=k*.9; ctx.fillStyle=p.color; ctx.beginPath(); ctx.arc(p.x+(1-k)*6, p.y-(1-k)*8, 10*k, 0, Math.PI*2); ctx.fill(); ctx.globalAlpha=1; });
+    // Sparks
+    sparks.forEach(s=>{ const k=1-(s.age/s.life); ctx.globalAlpha=k; ctx.fillStyle="#fff7a1"; ctx.fillRect(s.x-1,s.y-1,2,2); ctx.globalAlpha=1; });
+    // Player
+    drawPlayer();
+    // Ground line
+    ctx.globalAlpha=.4; ctx.strokeStyle="#2a3a8a"; ctx.lineWidth=2; ctx.beginPath(); ctx.moveTo(0,cv.height-12); ctx.lineTo(cv.width,cv.height-12); ctx.stroke(); ctx.globalAlpha=1;
+  }
+
+  // Boot
+  resetGame();
+  loopStarted = true; requestAnimationFrame(frame);
+});
+</script>
+</body>
+</html>
